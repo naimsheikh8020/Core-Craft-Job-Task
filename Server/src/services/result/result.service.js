@@ -54,13 +54,25 @@ export async function evaluateWrittenAnswer(answerId, instructor, awardedMarks) 
   });
 }
 
-export async function publishResults(examId, user) {
-  await assertExamAccess(examId, user, { manage: true });
+export function isAutoPublishableMcqExam(exam, now = new Date()) {
+  return Boolean(
+    exam &&
+      exam.status === "COMPLETED" &&
+      !exam.publishedAt &&
+      exam.endTime <= now &&
+      exam.questions.length > 0 &&
+      exam.questions.every((question) => question.questionType === "MCQ") &&
+      exam.attempts.length > 0 &&
+      exam.attempts.every((attempt) => attempt.status === "EVALUATED")
+  );
+}
 
+async function publishExamResults(examId, { automatic = false } = {}) {
   return prisma.$transaction(async (tx) => {
     const exam = await tx.exam.findUnique({
       where: { id: examId },
       include: {
+        ...(automatic && { questions: { select: { questionType: true } } }),
         attempts: { select: { id: true, status: true } },
         results: {
           orderBy: [
@@ -78,6 +90,7 @@ export async function publishResults(examId, user) {
       },
     });
 
+    if (automatic && !isAutoPublishableMcqExam(exam)) return null;
     if (
       !exam ||
       exam.status === "CANCELLED" ||
@@ -91,6 +104,18 @@ export async function publishResults(examId, user) {
     }
 
     const publishedAt = new Date();
+    const claim = await tx.exam.updateMany({
+      where: { id: examId, publishedAt: null },
+      data: { publishedAt },
+    });
+    if (claim.count !== 1) {
+      if (automatic) return null;
+      return tx.exam.findUnique({
+        where: { id: examId },
+        select: { id: true, status: true, publishedAt: true, meritList: true },
+      });
+    }
+
     const meritList = await tx.meritList.upsert({
       where: { examId },
       create: { examId, status: "PUBLISHED", publishedAt },
@@ -119,9 +144,40 @@ export async function publishResults(examId, user) {
     return tx.exam.update({
       where: { id: examId },
       data: { publishedAt, status: "COMPLETED", endedAt: exam.endedAt || publishedAt },
-      select: { id: true, status: true, publishedAt: true, meritList: true },
+      select: {
+        id: true,
+        title: true,
+        batchId: true,
+        status: true,
+        publishedAt: true,
+        meritList: true,
+      },
     });
   });
+}
+
+export async function publishResults(examId, user) {
+  await assertExamAccess(examId, user, { manage: true });
+  return publishExamResults(examId);
+}
+
+export async function autoPublishMcqResults() {
+  const exams = await prisma.exam.findMany({
+    where: {
+      status: "COMPLETED",
+      publishedAt: null,
+      endTime: { lte: new Date() },
+      questions: { some: {}, every: { questionType: "MCQ" } },
+      attempts: { some: {}, every: { status: "EVALUATED" } },
+    },
+    select: { id: true },
+  });
+  const published = [];
+  for (const exam of exams) {
+    const result = await publishExamResults(exam.id, { automatic: true });
+    if (result) published.push(result);
+  }
+  return published;
 }
 
 export async function listExamResults(examId, user) {

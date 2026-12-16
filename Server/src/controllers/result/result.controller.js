@@ -7,6 +7,8 @@ import {
   listExamResults,
   publishResults,
 } from "../../services/result/result.service.js";
+import { getSocketServer } from "../../sockets/socket.server.js";
+import { getStudentBatchRoom } from "../../sockets/services/exam-notification.service.js";
 
 export const mine = asyncHandler(async (req, res) => {
   const results = await getMyPublishedResults(req.user.id);
@@ -29,6 +31,12 @@ export const gradeAnswer = asyncHandler(async (req, res) => {
 
 export const publish = asyncHandler(async (req, res) => {
   const result = await publishResults(req.params.examId, req.user);
+  if (result?.batchId) {
+    getSocketServer().to(getStudentBatchRoom(result.batchId)).emit("cc:results_published", {
+      examId: result.id,
+      title: result.title,
+    });
+  }
   return res.status(200).json(new ApiResponse(200, result, "Results published"));
 });
 

@@ -285,7 +285,7 @@ export default function PlatformApp() {
 
   const loadDashboard = useCallback(async () => {
     if (!user) return;
-    const [{ data }] = await Promise.all([apiRequest<DashboardData>("/dashboard")]);
+    const { data } = await apiRequest<DashboardData>("/dashboard");
     setDashboard(data);
   }, [user]);
 
@@ -330,13 +330,21 @@ export default function PlatformApp() {
   const reload = useCallback(async () => {
     try {
       if (!user) return;
-      await Promise.all([
-        loadDashboard(),
-        loadBatches(),
-        loadExams(),
-        ...(user.role === "ADMIN" ? [loadUsers()] : []),
-        ...(user.role === "STUDENT" ? [loadAttempts(), loadResults()] : []),
-      ]);
+      const requests: Promise<unknown>[] = [];
+      if (view === "overview") requests.push(loadDashboard());
+      if (view === "batches") requests.push(loadBatches());
+      if (view === "exams") requests.push(loadExams());
+      if (view === "users" && user.role === "ADMIN") requests.push(loadUsers());
+      if (view === "attempts" && user.role === "STUDENT") requests.push(loadAttempts());
+      if (view === "results" && user.role === "STUDENT") requests.push(loadResults());
+      if (view === "exam-detail" && selectedExam) {
+        requests.push(
+          apiRequest<Exam>(`/exams/${selectedExam.id}`).then(({ data }) => {
+            setSelectedExam(data);
+          })
+        );
+      }
+      await Promise.all(requests);
     } catch (error) {
       announce("error", error instanceof Error ? error.message : "Could not load workspace data.");
     }
@@ -348,7 +356,9 @@ export default function PlatformApp() {
     loadExams,
     loadResults,
     loadUsers,
+    selectedExam,
     user,
+    view,
   ]);
 
   const loadMonitoring = useCallback(async (examId: string) => {
@@ -401,9 +411,13 @@ export default function PlatformApp() {
 
   useEffect(() => {
     if (!user) return;
-    const timer = setTimeout(() => void reload(), 0);
+    const timer = setTimeout(() => {
+      void loadDashboard().catch((error: unknown) =>
+        announce("error", error instanceof Error ? error.message : "Could not load the dashboard.")
+      );
+    }, 0);
     return () => clearTimeout(timer);
-  }, [user, reload]);
+  }, [user, loadDashboard, announce]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -479,6 +493,14 @@ export default function PlatformApp() {
         ? { ...current, ...exam }
         : current);
       announce("info", `${exam.title} is now live.`);
+    });
+    socket.on("cc:results_published", (payload: { title?: string }) => {
+      if (userRef.current?.role !== "STUDENT") return;
+      void Promise.all([loadDashboard(), loadAttempts(), loadResults()])
+        .then(() => announce("success", `${payload.title || "Exam"} results are available.`))
+        .catch((error: unknown) =>
+          announce("error", error instanceof Error ? error.message : "Could not refresh published results.")
+        );
     });
     socket.on("cc:attempt_state", (state: Attempt) => {
       setAttempt(state);
@@ -942,7 +964,13 @@ export default function PlatformApp() {
       "Question added.",
     );
     if (result) {
-      await openExam(selectedExam);
+      setSelectedExam((current) => current?.id === selectedExam.id
+        ? {
+            ...current,
+            questions: [...(current.questions || []), result.data]
+              .sort((left, right) => left.position - right.position),
+          }
+        : current);
       setQuestionForm((current) => ({ ...current, questionText: "", options: current.options.map((option) => ({ ...option, optionText: "" })) }));
     }
   }
@@ -1370,7 +1398,7 @@ export default function PlatformApp() {
 
           {view === "take-exam" && attempt && <ExamTaking attempt={attempt} answers={answerValues} secondsLeft={secondsLeft} syncStatus={syncStatus} submitting={isSubmitting} onAnswer={updateAnswer} onSubmit={() => void submitAttempt()} />}
 
-          {view === "attempt-complete" && <Card><div className="completion-panel"><div className="completion-icon">✓</div><p className="eyebrow">SUBMISSION RECEIVED</p><h2>Your examination has been submitted</h2><p className="muted">Your answers are saved. Results will be available after evaluation and publication.</p><div className="inline-actions"><button className="button primary" onClick={() => { setView("attempts"); setAttempt(null); }} type="button">View exam history</button><button className="button quiet" onClick={() => { setView("overview"); setAttempt(null); }} type="button">Back to overview</button></div></div></Card>}
+          {view === "attempt-complete" && <Card><div className="completion-panel"><div className="completion-icon">✓</div><p className="eyebrow">SUBMISSION RECEIVED</p><h2>Your examination has been submitted</h2><p className="muted">Your answers are saved. MCQ results appear after the scheduled exam ends; written responses require instructor grading and publication.</p><div className="inline-actions"><button className="button primary" onClick={() => { setView("attempts"); setAttempt(null); }} type="button">View exam history</button><button className="button quiet" onClick={() => { setView("overview"); setAttempt(null); }} type="button">Back to overview</button></div></div></Card>}
 
           {view === "monitoring" && selectedExam && <MonitoringPanel exam={selectedExam} data={monitoring} onRefresh={() => void loadMonitoring(selectedExam.id)} onGrade={gradeAnswer} onPublish={publishResults} onBack={() => setView("exams")} />}
 
@@ -1856,6 +1884,7 @@ function MonitoringPanel({
         <div className="submissions-list">
           {submissions.map((submission) => {
             const student = submission.student as JsonRecord;
+            const result = submission.result as JsonRecord | null;
             const answerItems = Array.isArray(submission.answers)
               ? submission.answers as JsonRecord[]
               : [];
@@ -1864,6 +1893,13 @@ function MonitoringPanel({
                 <summary>
                   <strong>{String(student.name)}</strong>
                   <span>{String(student.email)}</span>
+                  <span className="submission-score">
+                    {result
+                      ? `${String(result.obtainedMarks)} / ${String(result.totalMarks)} marks · ${Number(result.percentage).toFixed(1)}%`
+                      : submission.status === "IN_PROGRESS"
+                        ? "Not submitted"
+                        : "Evaluation pending"}
+                  </span>
                   <StatusPill value={String(submission.status)} />
                 </summary>
                 <div className="answer-review-list">
@@ -1915,7 +1951,7 @@ function MonitoringPanel({
 }
 
 function AttemptTable({ attempts, onOpen }: { attempts: JsonRecord[]; onOpen: (item: JsonRecord) => void }) {
-  return <div className="table-wrap"><table><thead><tr><th>Examination</th><th>Batch</th><th>Attempt started</th><th>Status</th><th>Result</th><th /></tr></thead><tbody>{attempts.map((item) => { const exam = item.exam as JsonRecord; const result = exam.result as JsonRecord | null; return <tr key={String(item.id)}><td><strong>{String(exam.title)}</strong></td><td>{String((exam.batch as JsonRecord | undefined)?.name || "—")}</td><td>{formatDate(item.startedAt)}</td><td><StatusPill value={String(item.status)} /></td><td>{result ? `${Number(result.percentage).toFixed(1)}%` : "Not published"}</td><td><button className="button quiet small-button" onClick={() => onOpen(item)} type="button">{item.status === "IN_PROGRESS" ? "Resume" : "View exam"}</button></td></tr>; })}</tbody></table>{attempts.length === 0 && <EmptyState title="No exam history" detail="Your attempts will appear here." />}</div>;
+  return <div className="table-wrap"><table><thead><tr><th>Examination</th><th>Batch</th><th>Attempt started</th><th>Status</th><th>Result</th><th /></tr></thead><tbody>{attempts.map((item) => { const exam = item.exam as JsonRecord; const result = item.result as JsonRecord | null; return <tr key={String(item.id)}><td><strong>{String(exam.title)}</strong></td><td>{String((exam.batch as JsonRecord | undefined)?.name || "—")}</td><td>{formatDate(item.startedAt)}</td><td><StatusPill value={String(item.status)} /></td><td>{result ? `${Number(result.percentage).toFixed(1)}%` : "Not published"}</td><td><button className="button quiet small-button" onClick={() => onOpen(item)} type="button">{item.status === "IN_PROGRESS" ? "Resume" : "View exam"}</button></td></tr>; })}</tbody></table>{attempts.length === 0 && <EmptyState title="No exam history" detail="Your attempts will appear here." />}</div>;
 }
 
 function StudentResults({

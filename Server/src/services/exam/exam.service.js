@@ -76,7 +76,9 @@ export async function listExams(user, query) {
       where,
       skip,
       take,
-      orderBy: { startTime: "asc" },
+      orderBy: user.role === "INSTRUCTOR"
+        ? [{ createdAt: "desc" }, { id: "desc" }]
+        : { startTime: "asc" },
       include: {
         batch: { select: { id: true, name: true, code: true } },
         _count: { select: { questions: true, attempts: true } },

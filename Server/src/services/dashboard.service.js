@@ -1,6 +1,6 @@
 import prisma from "../config/database.js";
 import { getAdminDashboard } from "./admin/admin.service.js";
-import { getExamPresence } from "../sockets/services/presence.service.js";
+import { summarizeExamPresence } from "../sockets/services/presence.service.js";
 
 export async function getDashboard(user) {
   if (user.role === "ADMIN") return getAdminDashboard();
@@ -12,7 +12,8 @@ export async function getDashboard(user) {
     };
     const [
       batches,
-      assignedStudents,
+      totalStudents,
+      totalBatches,
       activeExams,
       liveExamRecords,
       upcomingExams,
@@ -28,17 +29,32 @@ export async function getDashboard(user) {
           _count: { select: { students: true, exams: true } },
         },
       }),
-      prisma.batchStudent.findMany({
-        where: { batch: assignedBatchFilter, status: "ACTIVE" },
-        distinct: ["studentId"],
-        select: { studentId: true },
+      prisma.user.count({
+        where: {
+          role: "STUDENT",
+          studentBatches: {
+            some: { status: "ACTIVE", batch: assignedBatchFilter },
+          },
+        },
       }),
+      prisma.batch.count({ where: assignedBatchFilter }),
       prisma.exam.count({ where: { batch: assignedBatchFilter, status: "LIVE" } }),
       prisma.exam.findMany({
         where: { batch: assignedBatchFilter, status: "LIVE" },
         orderBy: { startTime: "asc" },
         take: 8,
-        include: { batch: { select: { id: true, name: true, code: true } } },
+        select: {
+          id: true,
+          title: true,
+          status: true,
+          publishedAt: true,
+          startTime: true,
+          endTime: true,
+          durationSeconds: true,
+          totalMarks: true,
+          batchId: true,
+          batch: { select: { id: true, name: true, code: true } },
+        },
       }),
       prisma.exam.findMany({
         where: {
@@ -66,27 +82,18 @@ export async function getDashboard(user) {
         select: { id: true, title: true, status: true, updatedAt: true },
       }),
     ]);
-    const liveExams = await Promise.all(
-      liveExamRecords.map(async (exam) => {
-        const presence = await getExamPresence(exam.id, user);
-        return {
-          ...exam,
-          joinedCount: presence.length,
-          connectedCount: presence.filter((student) => student.connected).length,
-          participatingCount: presence.filter(
-            (student) => student.connected && student.attemptStatus === "IN_PROGRESS"
-          ).length,
-          submittedCount: presence.filter(
-            (student) => ["SUBMITTED", "AUTO_SUBMITTED"].includes(student.attemptStatus)
-          ).length,
-        };
-      })
+    const presenceSummaries = await summarizeExamPresence(
+      liveExamRecords.map((exam) => exam.id)
     );
+    const liveExams = liveExamRecords.map((exam) => ({
+      ...exam,
+      ...presenceSummaries.get(exam.id),
+    }));
 
     return {
       role: user.role,
-      totalBatches: await prisma.batch.count({ where: assignedBatchFilter }),
-      totalStudents: assignedStudents.length,
+      totalBatches,
+      totalStudents,
       activeExams,
       liveExams,
       upcomingExams,
@@ -113,7 +120,7 @@ export async function getDashboard(user) {
     activeExams,
     completedExams,
     recentResults,
-    publishedResults,
+    publishedResultsSummary,
   ] = await Promise.all([
     prisma.batch.findMany({
       where: enrolledBatchFilter,
@@ -182,19 +189,19 @@ export async function getDashboard(user) {
         },
       },
     }),
-    prisma.examResult.findMany({
+    prisma.examResult.aggregate({
       where: {
         studentId: user.id,
         exam: { publishedAt: { not: null } },
       },
-      select: { percentage: true },
+      _avg: { percentage: true },
+      _count: { _all: true },
     }),
   ]);
 
-  const averagePercentage = publishedResults.length
-    ? publishedResults.reduce((sum, result) => sum + Number(result.percentage), 0) /
-      publishedResults.length
-    : null;
+  const averagePercentage = publishedResultsSummary._avg.percentage === null
+    ? null
+    : Number(publishedResultsSummary._avg.percentage);
 
   return {
     role: user.role,
@@ -205,7 +212,7 @@ export async function getDashboard(user) {
     completedExams,
     recentResults,
     academicPerformance: {
-      publishedResults: publishedResults.length,
+      publishedResults: publishedResultsSummary._count._all,
       averagePercentage,
     },
   };

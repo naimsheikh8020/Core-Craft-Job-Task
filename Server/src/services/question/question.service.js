@@ -3,11 +3,24 @@ import ApiError from "../../utils/ApiError.js";
 import { assertExamAccess } from "../../utils/authorization.js";
 
 async function ensureEditableExam(examId, user) {
-  await assertExamAccess(examId, user, { manage: true });
-  const exam = await prisma.exam.findUnique({
-    where: { id: examId },
-    include: { _count: { select: { attempts: true } } },
+  if (!["ADMIN", "INSTRUCTOR"].includes(user.role)) {
+    throw new ApiError(403, "You do not have permission to manage this examination", "FORBIDDEN");
+  }
+  const where = { id: examId };
+  if (user.role === "INSTRUCTOR") {
+    where.batch = { instructors: { some: { instructorId: user.id } } };
+  }
+  const exam = await prisma.exam.findFirst({
+    where,
+    select: {
+      id: true,
+      status: true,
+      _count: { select: { attempts: true } },
+    },
   });
+  if (!exam) {
+    throw new ApiError(404, "Examination not found", "EXAM_NOT_FOUND");
+  }
   if (exam.status !== "DRAFT" || exam._count.attempts > 0) {
     throw new ApiError(409, "Questions can only be changed on a draft without attempts", "QUESTIONS_LOCKED");
   }

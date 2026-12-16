@@ -166,6 +166,44 @@ export async function getExamPresence(examId, user) {
   );
 }
 
+export async function summarizeExamPresence(examIds) {
+  if (examIds.length === 0) return new Map();
+
+  const summaries = new Map(
+    examIds.map((examId) => [
+      examId,
+      { joinedCount: 0, connectedCount: 0, participatingCount: 0, submittedCount: 0 },
+    ])
+  );
+  const attempts = await prisma.examAttempt.findMany({
+    where: { examId: { in: examIds } },
+    select: { id: true, examId: true, status: true },
+  });
+  const storedPresence = isRedisAvailable() && attempts.length
+    ? await redis.mget(...attempts.map((attempt) => presenceKey(attempt.id)))
+    : [];
+
+  attempts.forEach((attempt, index) => {
+    const stored = storedPresence[index];
+    const connected = stored
+      ? Boolean(JSON.parse(stored))
+      : Boolean(localPresence.get(attempt.id));
+    const summary = summaries.get(attempt.examId);
+    if (!summary) return;
+
+    summary.joinedCount += 1;
+    if (connected) {
+      summary.connectedCount += 1;
+      if (attempt.status === "IN_PROGRESS") summary.participatingCount += 1;
+    }
+    if (["SUBMITTED", "AUTO_SUBMITTED"].includes(attempt.status)) {
+      summary.submittedCount += 1;
+    }
+  });
+
+  return summaries;
+}
+
 export function getInstructorRoom(examId) {
   return instructorRoom(examId);
 }

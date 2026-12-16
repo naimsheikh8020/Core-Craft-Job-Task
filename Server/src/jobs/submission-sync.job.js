@@ -3,8 +3,12 @@ import {
   finalizeAttempt,
   flushPendingAnswers,
 } from "../services/submission/submission.service.js";
+import { autoPublishMcqResults } from "../services/result/result.service.js";
 import { getInstructorRoom } from "../sockets/services/presence.service.js";
-import { notifyBatchExamLive } from "../sockets/services/exam-notification.service.js";
+import {
+  getStudentBatchRoom,
+  notifyBatchExamLive,
+} from "../sockets/services/exam-notification.service.js";
 
 let timer;
 let running = false;
@@ -70,6 +74,14 @@ async function syncTick(io) {
       },
       data: { status: "COMPLETED", endedAt: now },
     });
+
+    const releasedResults = await autoPublishMcqResults();
+    for (const result of releasedResults) {
+      io.to(getStudentBatchRoom(result.batchId)).emit("cc:results_published", {
+        examId: result.id,
+        title: result.title,
+      });
+    }
   } catch (error) {
     console.error("Submission synchronization job failed:", error);
   } finally {
