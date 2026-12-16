@@ -1,0 +1,377 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+// generator client {
+//   provider = "prisma-client"
+//   output   = "../generated/prisma"
+// }
+
+// datasource db {
+//   provider = "postgresql"
+// }
+
+
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ===============================
+// ENUMS
+// ===============================
+
+enum UserRole {
+  ADMIN
+  INSTRUCTOR
+  STUDENT
+}
+
+enum BatchStatus {
+  DRAFT
+  ACTIVE
+  COMPLETED
+  ARCHIVED
+}
+
+enum EnrollmentStatus {
+  ACTIVE
+  INACTIVE
+  COMPLETED
+}
+
+enum ExamStatus {
+  DRAFT
+  SCHEDULED
+  LIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum QuestionType {
+  MCQ
+  WRITTEN
+}
+
+enum AttemptStatus {
+  IN_PROGRESS
+  SUBMITTED
+  AUTO_SUBMITTED
+  EVALUATED
+}
+
+enum ProctorEventType {
+  TAB_SWITCH
+  WINDOW_BLUR
+  MULTIPLE_LOGIN
+  DISCONNECTED
+  RECONNECTED
+  FULLSCREEN_EXIT
+  COPY_ATTEMPT
+  PASTE_ATTEMPT
+}
+
+enum MeritListStatus {
+  GENERATING
+  PUBLISHED
+  FAILED
+}
+
+// ===============================
+// AUTHENTICATION
+// ===============================
+
+model User {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  name         String   @db.VarChar(150)
+  email        String   @unique @db.VarChar(255)
+  passwordHash String   @map("password_hash") @db.VarChar(255)
+  role         UserRole @default(STUDENT)
+  isActive     Boolean  @default(true) @map("is_active")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  refreshTokens    RefreshToken[]
+  createdBatches   Batch[]          @relation("BatchCreator")
+  studentBatches   BatchStudent[]
+  instructorBatches BatchInstructor[]
+  createdExams     Exam[]           @relation("ExamCreator")
+  attempts         ExamAttempt[]
+  proctorEvents    ProctorEvent[]
+  results          ExamResult[]
+  meritEntries     MeritListEntry[]
+
+  @@index([role, isActive])
+  @@map("cc_users")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  tokenHash String   @unique @map("token_hash") @db.VarChar(255)
+  familyId  String   @map("family_id") @db.Uuid
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(3)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("cc_refresh_tokens")
+}
+
+// ===============================
+// ACADEMIC MANAGEMENT
+// ===============================
+
+model Batch {
+  id          String      @id @default(uuid(7)) @db.Uuid
+  name        String      @db.VarChar(150)
+  description String?     @db.Text
+  startDate   DateTime?   @map("start_date") @db.Timestamptz(3)
+  endDate     DateTime?   @map("end_date") @db.Timestamptz(3)
+  status      BatchStatus @default(DRAFT)
+
+  createdBy String   @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  creator    User              @relation("BatchCreator", fields: [createdBy], references: [id])
+  students   BatchStudent[]
+  instructors BatchInstructor[]
+  exams      Exam[]
+
+  @@index([status])
+  @@index([createdBy])
+  @@map("cc_batches")
+}
+
+model BatchStudent {
+  id         String           @id @default(uuid(7)) @db.Uuid
+  batchId    String           @map("batch_id") @db.Uuid
+  studentId  String           @map("student_id") @db.Uuid
+  status     EnrollmentStatus @default(ACTIVE)
+  enrolledAt DateTime         @default(now()) @map("enrolled_at") @db.Timestamptz(3)
+
+  batch   Batch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  student User  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([batchId, studentId])
+  @@index([studentId])
+  @@map("cc_batch_students")
+}
+
+model BatchInstructor {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  batchId      String   @map("batch_id") @db.Uuid
+  instructorId String   @map("instructor_id") @db.Uuid
+  assignedAt   DateTime @default(now()) @map("assigned_at") @db.Timestamptz(3)
+
+  batch      Batch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  instructor User  @relation(fields: [instructorId], references: [id], onDelete: Cascade)
+
+  @@unique([batchId, instructorId])
+  @@index([instructorId])
+  @@map("cc_batch_instructors")
+}
+
+// ===============================
+// EXAM MANAGEMENT
+// ===============================
+
+model Exam {
+  id              String     @id @default(uuid(7)) @db.Uuid
+  batchId         String     @map("batch_id") @db.Uuid
+  createdBy       String     @map("created_by") @db.Uuid
+  title           String     @db.VarChar(200)
+  description     String?    @db.Text
+  startTime       DateTime   @map("start_time") @db.Timestamptz(3)
+  endTime         DateTime   @map("end_time") @db.Timestamptz(3)
+  durationSeconds Int        @map("duration_seconds")
+  totalMarks      Decimal    @map("total_marks") @db.Decimal(10, 2)
+  status          ExamStatus @default(DRAFT)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  batch       Batch        @relation(fields: [batchId], references: [id])
+  creator     User         @relation("ExamCreator", fields: [createdBy], references: [id])
+  questions   Question[]
+  attempts    ExamAttempt[]
+  results     ExamResult[]
+  meritList   MeritList?
+
+  @@index([batchId, status])
+  @@index([startTime, endTime])
+  @@index([createdBy])
+  @@map("cc_exams")
+}
+
+model Question {
+  id           String       @id @default(uuid(7)) @db.Uuid
+  examId       String       @map("exam_id") @db.Uuid
+  questionText String       @map("question_text") @db.Text
+  questionType QuestionType @map("question_type")
+  marks        Decimal      @db.Decimal(10, 2)
+  negativeMarks Decimal     @default(0) @map("negative_marks") @db.Decimal(10, 2)
+  position     Int
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  exam          Exam               @relation(fields: [examId], references: [id], onDelete: Cascade)
+  options       QuestionOption[]
+  answers       ExamAnswer[]
+
+  @@unique([examId, position])
+  @@index([examId])
+  @@map("cc_questions")
+}
+
+model QuestionOption {
+  id         String  @id @default(uuid(7)) @db.Uuid
+  questionId String  @map("question_id") @db.Uuid
+  optionText String  @map("option_text") @db.Text
+  position   Int
+  isCorrect  Boolean @default(false) @map("is_correct")
+
+  question Question      @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  answers  ExamAnswer[]
+
+  @@unique([questionId, position])
+  @@index([questionId])
+  @@map("cc_question_options")
+}
+
+// ===============================
+// EXAM ATTEMPTS AND ANSWERS
+// ===============================
+
+model ExamAttempt {
+  id          String        @id @default(uuid(7)) @db.Uuid
+  examId      String        @map("exam_id") @db.Uuid
+  studentId   String        @map("student_id") @db.Uuid
+  startedAt   DateTime      @default(now()) @map("started_at") @db.Timestamptz(3)
+  expiresAt   DateTime      @map("expires_at") @db.Timestamptz(3)
+  submittedAt DateTime?     @map("submitted_at") @db.Timestamptz(3)
+  status      AttemptStatus @default(IN_PROGRESS)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  exam         Exam            @relation(fields: [examId], references: [id])
+  student      User            @relation(fields: [studentId], references: [id])
+  answers      ExamAnswer[]
+  proctorEvents ProctorEvent[]
+  result       ExamResult?
+
+  @@unique([examId, studentId])
+  @@index([studentId, status])
+  @@index([status, expiresAt])
+  @@map("cc_exam_attempts")
+}
+
+model ExamAnswer {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  attemptId        String   @map("attempt_id") @db.Uuid
+  questionId       String   @map("question_id") @db.Uuid
+  selectedOptionId String?  @map("selected_option_id") @db.Uuid
+  writtenAnswer    String?  @map("written_answer") @db.Text
+  version          Int      @default(1)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  attempt        ExamAttempt     @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question       Question        @relation(fields: [questionId], references: [id])
+  selectedOption QuestionOption? @relation(fields: [selectedOptionId], references: [id])
+
+  @@unique([attemptId, questionId])
+  @@index([questionId])
+  @@map("cc_exam_answers")
+}
+
+// ===============================
+// PROCTORING
+// ===============================
+
+model ProctorEvent {
+  id        BigInt           @id @default(autoincrement())
+  attemptId String           @map("attempt_id") @db.Uuid
+  studentId String           @map("student_id") @db.Uuid
+  eventType ProctorEventType @map("event_type")
+  ipAddress String?          @map("ip_address") @db.VarChar(45)
+  metadata  Json?
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  attempt ExamAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  student User        @relation(fields: [studentId], references: [id])
+
+  @@index([attemptId, createdAt])
+  @@index([studentId, createdAt])
+  @@index([eventType, createdAt])
+  @@map("cc_proctor_events")
+}
+
+// ===============================
+// RESULTS AND MERIT LISTS
+// ===============================
+
+model ExamResult {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  examId       String   @map("exam_id") @db.Uuid
+  studentId    String   @map("student_id") @db.Uuid
+  attemptId    String   @unique @map("attempt_id") @db.Uuid
+  obtainedMarks Decimal @map("obtained_marks") @db.Decimal(10, 2)
+  totalMarks    Decimal @map("total_marks") @db.Decimal(10, 2)
+  percentage    Decimal @db.Decimal(5, 2)
+  rank          Int?
+  evaluatedAt   DateTime @default(now()) @map("evaluated_at") @db.Timestamptz(3)
+
+  exam    Exam        @relation(fields: [examId], references: [id])
+  student User        @relation(fields: [studentId], references: [id])
+  attempt ExamAttempt @relation(fields: [attemptId], references: [id])
+
+  @@unique([examId, studentId])
+  @@index([examId, rank])
+  @@map("cc_exam_results")
+}
+
+model MeritList {
+  id          String          @id @default(uuid(7)) @db.Uuid
+  examId      String          @unique @map("exam_id") @db.Uuid
+  status      MeritListStatus @default(GENERATING)
+  generatedAt DateTime        @default(now()) @map("generated_at") @db.Timestamptz(3)
+  publishedAt DateTime?       @map("published_at") @db.Timestamptz(3)
+
+  exam    Exam              @relation(fields: [examId], references: [id])
+  entries MeritListEntry[]
+
+  @@map("cc_merit_lists")
+}
+
+model MeritListEntry {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  meritListId String   @map("merit_list_id") @db.Uuid
+  studentId   String   @map("student_id") @db.Uuid
+  rank        Int
+  score       Decimal  @db.Decimal(10, 2)
+
+  meritList MeritList @relation(fields: [meritListId], references: [id], onDelete: Cascade)
+  student   User      @relation(fields: [studentId], references: [id])
+
+  @@unique([meritListId, studentId])
+  @@unique([meritListId, rank])
+  @@index([studentId])
+  @@map("cc_merit_list_entries")
+}
