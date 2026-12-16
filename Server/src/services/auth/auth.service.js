@@ -13,7 +13,7 @@ import {
   generateTokenId,
 } from "../../utils/generateToken.js";
 
-const SALT_ROUNDS = Number(env.BCRYPT_SALT_ROUNDS || 12);
+const SALT_ROUNDS = 12;
 
 const hashToken = (token) => {
   return crypto.createHash("sha256").update(token).digest("hex");
@@ -104,7 +104,7 @@ export async function loginUser({ email, password }) {
   if (!user) {
     throw new ApiError(
       401,
-      "Invalid email or password",
+      "Invalid credentials",
       "INVALID_CREDENTIALS"
     );
   }
@@ -114,19 +114,11 @@ export async function loginUser({ email, password }) {
     user.passwordHash
   );
 
-  if (!passwordMatches) {
+  if (!passwordMatches || !user.isActive) {
     throw new ApiError(
       401,
-      "Invalid email or password",
+      "Invalid credentials",
       "INVALID_CREDENTIALS"
-    );
-  }
-
-  if (!user.isActive) {
-    throw new ApiError(
-      403,
-      "Your account has been disabled",
-      "ACCOUNT_DISABLED"
     );
   }
 

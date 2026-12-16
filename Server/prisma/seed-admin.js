@@ -3,22 +3,27 @@ import bcrypt from "bcryptjs";
 import prisma from "../src/config/database.js";
 
 async function seedAdmin() {
-  const email = "admin@gmail.com";
-  const password = "admin123";
+  const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+  const password = process.env.ADMIN_PASSWORD;
 
-  const existingAdmin = await prisma.user.findUnique({
-    where: { email },
-  });
-
-  if (existingAdmin) {
-    console.log("Admin account already exists.");
-    return;
+  if (!email || !password) {
+    throw new Error("ADMIN_EMAIL and ADMIN_PASSWORD must be configured");
+  }
+  if (password.length < 12) {
+    throw new Error("ADMIN_PASSWORD must contain at least 12 characters");
   }
 
   const passwordHash = await bcrypt.hash(password, 12);
 
-  await prisma.user.create({
-    data: {
+  await prisma.user.upsert({
+    where: { email },
+    update: {
+      name: "System Administrator",
+      passwordHash,
+      role: "ADMIN",
+      isActive: true,
+    },
+    create: {
       name: "System Administrator",
       email,
       passwordHash,
@@ -27,9 +32,7 @@ async function seedAdmin() {
     },
   });
 
-  console.log("Admin account created successfully.");
-  console.log(`Email: ${email}`);
-  console.log("Initial password: admin123");
+  console.log("Admin account is ready.");
 }
 
 seedAdmin()

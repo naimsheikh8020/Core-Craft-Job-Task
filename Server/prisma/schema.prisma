@@ -196,10 +196,12 @@ model Exam {
   createdBy       String     @map("created_by") @db.Uuid
   title           String     @db.VarChar(200)
   description     String?    @db.Text
+  instructions    String?    @db.Text
   startTime       DateTime   @map("start_time") @db.Timestamptz(3)
   endTime         DateTime   @map("end_time") @db.Timestamptz(3)
   durationSeconds Int        @map("duration_seconds")
   totalMarks      Decimal    @map("total_marks") @db.Decimal(10, 2)
+  passingMarks    Decimal    @default(0) @map("passing_marks") @db.Decimal(10, 2)
   status          ExamStatus @default(DRAFT)
   endedAt         DateTime?  @map("ended_at") @db.Timestamptz(3)
   publishedAt     DateTime?  @map("published_at") @db.Timestamptz(3)
@@ -292,6 +294,7 @@ model ExamAnswer {
   questionId       String   @map("question_id") @db.Uuid
   selectedOptionId String?  @map("selected_option_id") @db.Uuid
   writtenAnswer    String?  @map("written_answer") @db.Text
+  awardedMarks     Decimal? @map("awarded_marks") @db.Decimal(10, 2)
   version          Int      @default(1)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)

@@ -1,47 +1,30 @@
 
-export function registerValidator(body) {
-  const errors = [];
+import { z } from "zod";
+import zodValidator from "../utils/zodValidator.js";
 
-  if (typeof body.name !== "string" || body.name.trim().length < 2) {
-    errors.push({
-      field: "name",
-      message: "Name must contain at least 2 characters",
-    });
-  }
+const emailSchema = z
+  .string()
+  .trim()
+  .email("Enter a valid email address")
+  .max(255, "Email must contain at most 255 characters");
 
-  if (typeof body.email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email.trim())) {
-    errors.push({
-      field: "email",
-      message: "Enter a valid email address",
-    });
-  }
+export const registerValidator = zodValidator(
+  z.object({
+    name: z
+      .string()
+      .trim()
+      .min(2, "Name must contain at least 2 characters")
+      .max(150, "Name must contain at most 150 characters"),
+    email: emailSchema,
+    password: z
+      .string()
+      .min(8, "Password must contain at least 8 characters"),
+  })
+);
 
-  if (typeof body.password !== "string" || body.password.length < 8) {
-    errors.push({
-      field: "password",
-      message: "Password must contain at least 8 characters",
-    });
-  }
-
-  return errors;
-}
-
-export function loginValidator(body) {
-  const errors = [];
-
-  if (typeof body.email !== "string" || !body.email.trim()) {
-    errors.push({
-      field: "email",
-      message: "Email is required",
-    });
-  }
-
-  if (typeof body.password !== "string" || !body.password) {
-    errors.push({
-      field: "password",
-      message: "Password is required",
-    });
-  }
-
-  return errors;
-}
+export const loginValidator = zodValidator(
+  z.object({
+    email: emailSchema,
+    password: z.string().min(1, "Password is required"),
+  })
+);
