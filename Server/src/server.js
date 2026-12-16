@@ -1,6 +1,6 @@
 
-import env from "./config/env.js";
 import app from "./app.js";
+import env from "./config/env.js";
 import prisma from "./config/database.js";
 
 let server;
@@ -9,15 +9,14 @@ async function startServer() {
   try {
     await prisma.$connect();
 
-    console.log("PostgreSQL connected successfully");
+    console.log("PostgreSQL connected successfully.");
 
     server = app.listen(env.PORT, () => {
-      console.log(`Server running on http://localhost:${env.PORT}`);
-      console.log(`Environment: ${env.NODE_ENV}`);
+      console.log(`Server running on port ${env.PORT}`);
+      console.log(`Health: http://localhost:${env.PORT}/api/health`);
     });
   } catch (error) {
     console.error("Server startup failed:", error);
-
     await prisma.$disconnect();
     process.exit(1);
   }
@@ -29,7 +28,6 @@ async function shutdown(signal) {
   if (server) {
     server.close(async () => {
       await prisma.$disconnect();
-      console.log("PostgreSQL disconnected");
       process.exit(0);
     });
   } else {
