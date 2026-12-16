@@ -207,10 +207,7 @@ export async function setExamStatus(examId, user, status) {
     assertExamQuestions(exam);
 
     const now = new Date();
-    const endTime = new Date(Math.max(
-      exam.endTime.getTime(),
-      now.getTime() + exam.durationSeconds * 1000
-    ));
+    const endTime = new Date(now.getTime() + exam.durationSeconds * 1000);
     const started = await prisma.exam.updateMany({
       where: { id: examId, status: "SCHEDULED" },
       data: { status: "LIVE", startTime: now, endTime },

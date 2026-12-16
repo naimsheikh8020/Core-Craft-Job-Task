@@ -494,6 +494,39 @@ export default function PlatformApp() {
         : current);
       announce("info", `${exam.title} is now live.`);
     });
+    socket.on("cc:exam_completed", (update: {
+      examId: string;
+      title?: string;
+      status: string;
+      endTime: string;
+      endedAt: string;
+    }) => {
+      if (userRef.current?.role === "STUDENT") return;
+      const completedExam = {
+        status: update.status,
+        endTime: update.endTime,
+        endedAt: update.endedAt,
+      };
+      setExams((current) =>
+        current.map((exam) =>
+          exam.id === update.examId ? { ...exam, ...completedExam } : exam
+        )
+      );
+      setSelectedExam((current) =>
+        current?.id === update.examId ? { ...current, ...completedExam } : current
+      );
+      if (viewRef.current === "overview") {
+        void loadDashboard().catch((error: unknown) =>
+          announce("error", error instanceof Error ? error.message : "Could not refresh the dashboard.")
+        );
+      }
+      if (viewRef.current === "monitoring") {
+        void loadMonitoring(update.examId).catch((error: unknown) =>
+          announce("error", error instanceof Error ? error.message : "Could not refresh exam monitoring.")
+        );
+      }
+      announce("info", `${update.title || "The exam"} has ended.`);
+    });
     socket.on("cc:results_published", (payload: { title?: string }) => {
       if (userRef.current?.role !== "STUDENT") return;
       void Promise.all([loadDashboard(), loadAttempts(), loadResults()])
@@ -604,8 +637,14 @@ export default function PlatformApp() {
   }, [attempt?.id, attempt?.status]);
 
   useEffect(() => {
-    if (!currentRole || currentRole === "STUDENT" || view !== "monitoring" || !selectedExamId) return;
+    if (
+      !currentRole ||
+      currentRole === "STUDENT" ||
+      !["exam-detail", "monitoring"].includes(view) ||
+      !selectedExamId
+    ) return;
     socketRef.current?.emit("cc:attempt:join", { examId: selectedExamId });
+    if (view !== "monitoring") return;
     const timer = setTimeout(() => void loadMonitoring(selectedExamId), 0);
     return () => clearTimeout(timer);
   }, [currentRole, view, selectedExamId, loadMonitoring]);
