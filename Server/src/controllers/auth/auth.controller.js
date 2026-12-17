@@ -13,11 +13,12 @@ import {
 import env from "../../config/env.js";
 
 const isProduction = env.NODE_ENV === "production";
+const sameSite = isProduction ? "none" : "lax";
 
 const accessCookieOptions = {
   httpOnly: true,
   secure: isProduction,
-  sameSite: "lax",
+  sameSite,
   path: "/",
   maxAge: 15 * 60 * 1000,
 };
@@ -25,7 +26,7 @@ const accessCookieOptions = {
 const refreshCookieOptions = {
   httpOnly: true,
   secure: isProduction,
-  sameSite: "lax",
+  sameSite,
   path: "/api/auth",
   maxAge: 7 * 24 * 60 * 60 * 1000,
 };
@@ -48,14 +49,14 @@ function clearAuthCookies(res) {
   res.clearCookie("accessToken", {
     httpOnly: true,
     secure: isProduction,
-    sameSite: "lax",
+    sameSite,
     path: "/",
   });
 
   res.clearCookie("refreshToken", {
     httpOnly: true,
     secure: isProduction,
-    sameSite: "lax",
+    sameSite,
     path: "/api/auth",
   });
 }
